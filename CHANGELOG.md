@@ -3,6 +3,12 @@
 All notable changes to this project are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-06-08
+
+### Fixed
+
+- Universal Print matching now recognizes printers that report a bare numeric model number (for example Canon iR-ADV 4945 and iR-ADV 527), which were previously shown as "Not in list." Added a brand-gated numeric model match as a lower-priority fallback so a number only matches within the same manufacturer.
+
 ## [1.0.0] - 2026-06-05
 
 Initial public release.

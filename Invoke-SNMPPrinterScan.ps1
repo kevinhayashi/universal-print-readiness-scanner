@@ -16,7 +16,7 @@
       * Subnets are swept concurrently using runspaces.
 
 .NOTES
-    Version : 1.0.0
+    Version : 1.0.1
     License : MIT
     Runs on Windows PowerShell 5.1 (built into Windows 10 / Server 2016+) and
     PowerShell 7+. Just copy this one .ps1 to any machine and run it.
@@ -1925,15 +1925,52 @@ function Test-TokenMatch([string]$d, [string]$u) {
     return ($d.StartsWith($u) -or $u.StartsWith($d))
 }
 
+function Get-NumTokens([string]$s) {
+    # Pure-numeric model numbers (3-4 digits), e.g. 4945, 527, 6555. Many Canon iR-ADV
+    # models report a bare number. Length-bounded so 2-digit firmware (11.21) is ignored.
+    $set = New-Object System.Collections.Generic.List[string]
+    if (-not $s) { return $set }
+    foreach ($m in [regex]::Matches($s, '\d+')) {
+        $d = $m.Value
+        if ($d.Length -ge 3 -and $d.Length -le 4 -and -not $set.Contains($d)) { [void]$set.Add($d) }
+    }
+    return $set
+}
+
+function Get-BrandHint([string]$s) {
+    # Canonical brand from a device string (used to gate numeric matches so a bare number
+    # only matches within the same manufacturer).
+    $u = "$s".ToUpper()
+    if ($u -match 'BROTHER') { return 'Brother' }
+    if ($u -match 'CANON|IMAGERUNNER|IR-ADV|IMAGECLASS|IMAGEPRESS|IMAGEFORCE') { return 'Canon' }
+    if ($u -match 'FUJIFILM|APEOS|REVORIA') { return 'Fujifilm' }
+    if ($u -match 'EPSON|WORKFORCE') { return 'Epson' }
+    if ($u -match 'HEWLETT|LASERJET|OFFICEJET|DESKJET|PAGEWIDE|JETDIRECT|\bHP\b') { return 'HP' }
+    if ($u -match 'KONICA|BIZHUB') { return 'Konica Minolta' }
+    if ($u -match 'KYOCERA|ECOSYS|TASKALFA') { return 'Kyocera' }
+    if ($u -match 'LEXMARK') { return 'Lexmark' }
+    if ($u -match 'RICOH') { return 'Ricoh' }
+    if ($u -match 'SHARP') { return 'Sharp' }
+    if ($u -match 'TOSHIBA|E-STUDIO|ESTUDIO') { return 'Toshiba' }
+    if ($u -match 'XEROX|ALTALINK|VERSALINK|WORKCENTRE') { return 'Xerox' }
+    return ''
+}
+
 function Match-UniversalPrint($model, $sysDescr, $prtName, $UpIndex) {
     $cands = @($model, $prtName, $sysDescr) | Where-Object { $_ }
     if (-not $cands) { return [pscustomobject]@{ Status='Unknown'; Match=''; Brand='' } }
     $norms = $cands | ForEach-Object { ($_ -replace '[^A-Za-z0-9]', '').ToUpper() }
     $devTokens = New-Object System.Collections.Generic.List[string]
-    foreach ($c in $cands) { foreach ($t in (Get-ModelTokens $c)) { if (-not $devTokens.Contains($t)) { [void]$devTokens.Add($t) } } }
+    $devNum = New-Object System.Collections.Generic.List[string]
+    foreach ($c in $cands) {
+        foreach ($t in (Get-ModelTokens $c)) { if (-not $devTokens.Contains($t)) { [void]$devTokens.Add($t) } }
+        foreach ($t in (Get-NumTokens $c))   { if (-not $devNum.Contains($t))   { [void]$devNum.Add($t) } }
+    }
+    $devBrand = Get-BrandHint ($cands -join ' ')
 
     $bestA = $null; $bestAlen = 0   # Tier A: full-name / series substring (most reliable)
-    $bestB = $null; $bestBlen = 0   # Tier B: model-number token (handles abbreviated SNMP names)
+    $bestB = $null; $bestBlen = 0   # Tier B: alphanumeric model-number token (e.g. C3930, E73130)
+    $bestC = $null; $bestClen = 0   # Tier C: bare numeric model, gated by matching brand (e.g. iR-ADV 4945)
     foreach ($u in $UpIndex) {
         if ($u.Needle.Length -ge 4) {
             foreach ($h in $norms) {
@@ -1945,8 +1982,15 @@ function Match-UniversalPrint($model, $sysDescr, $prtName, $UpIndex) {
                 if ($ut.Length -gt $bestBlen -and (Test-TokenMatch $dt $ut)) { $bestB = $u; $bestBlen = $ut.Length }
             }
         }
+        if ($devBrand -and $u.Brand -eq $devBrand) {
+            foreach ($un in $u.NumTokens) {
+                foreach ($dn in $devNum) {
+                    if ($dn -eq $un -and $un.Length -gt $bestClen) { $bestC = $u; $bestClen = $un.Length }
+                }
+            }
+        }
     }
-    $hit = if ($bestA) { $bestA } else { $bestB }
+    $hit = if ($bestA) { $bestA } elseif ($bestB) { $bestB } else { $bestC }
     if ($hit) { return [pscustomobject]@{ Status='UP Ready'; Match=("{0} {1}" -f $hit.Brand, $hit.Model); Brand=$hit.Brand } }
     return [pscustomobject]@{ Status='Not in list'; Match=''; Brand='' }
 }
@@ -1959,7 +2003,7 @@ try {
             $needle = $needle -replace 'SERIES', ''
             if ($needle.EndsWith('00')) { $needle = $needle.Substring(0, $needle.Length - 2) }
         }
-        [pscustomobject]@{ Brand = $u.Brand; Model = $u.Model; Needle = $needle; Tokens = (Get-ModelTokens $u.Model) }
+        [pscustomobject]@{ Brand = $u.Brand; Model = $u.Model; Needle = $needle; Tokens = (Get-ModelTokens $u.Model); NumTokens = (Get-NumTokens $u.Model) }
     }
 
     $State.Phase = 'expanding'; $State.Message = 'Expanding subnets...'
