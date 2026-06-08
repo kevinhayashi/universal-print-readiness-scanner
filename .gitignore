@@ -1,0 +1,22 @@
+# --- Never commit network data or scan output ---
+# These can expose internal IP ranges, hostnames, and device inventory.
+*.csv
+snmp-scan-*.csv
+subnets.txt
+*subnets*.txt
+targets.txt
+hosts.txt
+scans/
+output/
+results/
+
+# --- Editor / OS cruft ---
+*.log
+*.tmp
+Thumbs.db
+.DS_Store
+.vs/
+.vscode/
+.idea/
+
+# NOTE: up-models.txt IS part of the tool and SHOULD be committed.
